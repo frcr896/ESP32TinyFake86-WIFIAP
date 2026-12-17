@@ -1,0 +1,38 @@
+name: Build ESP32TinyFake86-WiFiAP
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "**" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Extract zip if present
+        run: |
+          if [ -f "ESP32TinyFake86-WiFiAP.zip" ]; then
+            unzip -q -o "ESP32TinyFake86-WiFiAP.zip"
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build firmware
+        working-directory: ESP32TinyFake86-main/ESP32/Tinyfake86ttgovga32
+        run: pio run
+
+      - name: Upload built binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-tinyfake86-wifiap-bins
+          path: ESP32TinyFake86-main/ESP32/Tinyfake86ttgovga32/.pio/build/**/*.bin
+
