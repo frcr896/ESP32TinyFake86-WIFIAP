@@ -18,6 +18,30 @@ jobs:
             unzip -q -o "ESP32TinyFake86-WiFiAP.zip"
           fi
 
+      - name: Patch gbConfig.h for modern toolchain
+        run: |
+          python3 - <<'EOF'
+          import re
+          from pathlib import Path
+
+          p = Path("ESP32TinyFake86-main/ESP32/Tinyfake86ttgovga32/fake86/gbConfig.h")
+          if not p.exists():
+              raise SystemExit(f"File not found: {p}")
+
+          text = p.read_text(encoding="utf-8", errors="ignore")
+          text = re.sub(
+              r"(?m)^[ \t]*#define[ \t]+true[ \t]+1\s*$",
+              "#ifndef __cplusplus\n#define true 1\n#endif",
+              text,
+          )
+          text = re.sub(
+              r"(?m)^[ \t]*#define[ \t]+false[ \t]+0\s*$",
+              "#ifndef __cplusplus\n#define false 0\n#endif",
+              text,
+          )
+          p.write_text(text, encoding="utf-8")
+          EOF
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
