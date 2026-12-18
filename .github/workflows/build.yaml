@@ -31,7 +31,7 @@ jobs:
               raise SystemExit("ERROR: platformio.ini not found after extraction")
           EOF
 
-      - name: Patch platformio.ini for ESP32-S3 and gbConfig.h
+      - name: Patch platformio.ini, gbConfig.h and fake86.ino
         run: |
           python3 - <<'EOF'
           import configparser
@@ -77,6 +77,25 @@ jobs:
               )
               p.write_text(patched, encoding="utf-8")
               print(f"Patched {p}")
+
+          serial_shim = (
+              "#include <Arduino.h>\n"
+              "#if defined(CONFIG_IDF_TARGET_ESP32S3)\n"
+              "  #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT\n"
+              "    #define Serial USBSerial\n"
+              "  #elif defined(Serial0)\n"
+              "    #define Serial Serial0\n"
+              "  #else\n"
+              "    #define Serial Serial2\n"
+              "  #endif\n"
+              "#endif\n"
+          )
+
+          for p in Path(".").rglob("fake86.ino"):
+              raw = p.read_text(encoding="utf-8", errors="ignore")
+              if "CONFIG_IDF_TARGET_ESP32S3" not in raw:
+                  p.write_text(serial_shim + "\n" + raw, encoding="utf-8")
+                  print(f"Patched {p}")
           EOF
 
       - name: Setup Python
