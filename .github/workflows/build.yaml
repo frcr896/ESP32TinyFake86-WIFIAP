@@ -1,4 +1,4 @@
-name: Build ESP32TinyFake86
+name: Build ESP32TinyFake86 (S3)
 
 on:
   workflow_dispatch:
@@ -21,21 +21,17 @@ jobs:
           zips = sorted(Path(".").glob("*.zip"))
           print("Zip files found:", [str(z) for z in zips])
           for z in zips:
-              target = Path(".")
               with zipfile.ZipFile(z, "r") as archive:
-                  archive.extractall(target)
+                  archive.extractall(Path("."))
               print(f"Extracted {z}")
 
           pio_files = list(Path(".").rglob("platformio.ini"))
           print("platformio.ini matches:", [str(p) for p in pio_files])
           if not pio_files:
               raise SystemExit("ERROR: platformio.ini not found after extraction")
-
-          gb_files = list(Path(".").rglob("gbConfig.h"))
-          print("gbConfig.h matches:", [str(p) for p in gb_files])
           EOF
 
-      - name: Patch platformio.ini and gbConfig.h
+      - name: Patch platformio.ini for ESP32-S3 and gbConfig.h
         run: |
           python3 - <<'EOF'
           import re
@@ -48,11 +44,20 @@ jobs:
                   "platform = espressif32@6.5.0",
                   raw,
               )
+              patched = re.sub(
+                  r"(?m)^[ \t]*board\s*=.*$",
+                  "board = esp32-s3-devkitc-1",
+                  patched,
+              )
               if "platform =" not in patched:
                   patched = "platform = espressif32@6.5.0\n" + patched
+              if "board =" not in patched:
+                  patched = patched.rstrip() + "\nboard = esp32-s3-devkitc-1\n"
+              if "board_build.partitions" not in patched:
+                  patched = patched.rstrip() + "\nboard_build.partitions = huge_app.csv\n"
+              patched = patched.rstrip() + "\nbuild_flags = -DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1\n"
               p.write_text(patched, encoding="utf-8")
-              print(f"Patched {p}")
-              print(patched)
+              print(f"Patched {p}\n{patched}")
 
           for p in Path(".").rglob("gbConfig.h"):
               raw = p.read_text(encoding="utf-8", errors="ignore")
@@ -64,7 +69,7 @@ jobs:
               patched = re.sub(
                   r"(?m)^[ \t]*#define[ \t]+false[ \t]+0\s*$",
                   "#ifndef __cplusplus\n#define false 0\n#endif",
-                  patched,
+                  raw,
               )
               p.write_text(patched, encoding="utf-8")
               print(f"Patched {p}")
@@ -88,14 +93,11 @@ jobs:
           project_dir = pio_files[0].parent
           print("Building in:", project_dir)
           subprocess.run(["pio", "run"], cwd=project_dir, check=True)
-
-          bins = list(project_dir.rglob("*.bin"))
-          print("Built binaries:", [str(b) for b in bins])
           EOF
 
       - name: Upload firmware binaries
         uses: actions/upload-artifact@v4
         with:
-          name: esp32-tinyfake86-firmware
+          name: esp32-s3-tinyfake86-firmware
           path: "**/build/**/*.bin"
           if-no-files-found: error
