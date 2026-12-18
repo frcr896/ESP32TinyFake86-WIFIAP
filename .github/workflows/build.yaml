@@ -1,4 +1,4 @@
-name: Build ESP32TinyFake86-WiFiAP
+name: Build ESP32TinyFake86
 
 on:
   workflow_dispatch:
@@ -9,40 +9,68 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract zip if present
+      - name: Unpack zip and inspect layout
         run: |
-          if [ -f "ESP32TinyFake86-WiFiAP.zip" ]; then
-            unzip -q -o "ESP32TinyFake86-WiFiAP.zip"
-          fi
+          python3 - <<'EOF'
+          import zipfile
+          from pathlib import Path
 
-      - name: Patch gbConfig.h for modern toolchain
+          zips = sorted(Path(".").glob("*.zip"))
+          print("Zip files found:", [str(z) for z in zips])
+          for z in zips:
+              target = Path(".")
+              with zipfile.ZipFile(z, "r") as archive:
+                  archive.extractall(target)
+              print(f"Extracted {z}")
+
+          pio_files = list(Path(".").rglob("platformio.ini"))
+          print("platformio.ini matches:", [str(p) for p in pio_files])
+          if not pio_files:
+              raise SystemExit("ERROR: platformio.ini not found after extraction")
+
+          gb_files = list(Path(".").rglob("gbConfig.h"))
+          print("gbConfig.h matches:", [str(p) for p in gb_files])
+          EOF
+
+      - name: Patch platformio.ini and gbConfig.h
         run: |
           python3 - <<'EOF'
           import re
           from pathlib import Path
 
-          p = Path("ESP32TinyFake86-main/ESP32/Tinyfake86ttgovga32/fake86/gbConfig.h")
-          if not p.exists():
-              raise SystemExit(f"File not found: {p}")
+          for p in Path(".").rglob("platformio.ini"):
+              raw = p.read_text(encoding="utf-8", errors="ignore")
+              patched = re.sub(
+                  r"(?m)^[ \t]*platform\s*=.*$",
+                  "platform = espressif32@6.5.0",
+                  raw,
+              )
+              if "platform =" not in patched:
+                  patched = "platform = espressif32@6.5.0\n" + patched
+              p.write_text(patched, encoding="utf-8")
+              print(f"Patched {p}")
+              print(patched)
 
-          text = p.read_text(encoding="utf-8", errors="ignore")
-          text = re.sub(
-              r"(?m)^[ \t]*#define[ \t]+true[ \t]+1\s*$",
-              "#ifndef __cplusplus\n#define true 1\n#endif",
-              text,
-          )
-          text = re.sub(
-              r"(?m)^[ \t]*#define[ \t]+false[ \t]+0\s*$",
-              "#ifndef __cplusplus\n#define false 0\n#endif",
-              text,
-          )
-          p.write_text(text, encoding="utf-8")
+          for p in Path(".").rglob("gbConfig.h"):
+              raw = p.read_text(encoding="utf-8", errors="ignore")
+              patched = re.sub(
+                  r"(?m)^[ \t]*#define[ \t]+true[ \t]+1\s*$",
+                  "#ifndef __cplusplus\n#define true 1\n#endif",
+                  raw,
+              )
+              patched = re.sub(
+                  r"(?m)^[ \t]*#define[ \t]+false[ \t]+0\s*$",
+                  "#ifndef __cplusplus\n#define false 0\n#endif",
+                  patched,
+              )
+              p.write_text(patched, encoding="utf-8")
+              print(f"Patched {p}")
           EOF
 
-      - name: Set up Python
+      - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -50,12 +78,24 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Build firmware
-        working-directory: ESP32TinyFake86-main/ESP32/Tinyfake86ttgovga32
-        run: pio run
+      - name: Compile firmware
+        run: |
+          python3 - <<'EOF'
+          import subprocess
+          from pathlib import Path
 
-      - name: Upload built binaries
+          pio_files = list(Path(".").rglob("platformio.ini"))
+          project_dir = pio_files[0].parent
+          print("Building in:", project_dir)
+          subprocess.run(["pio", "run"], cwd=project_dir, check=True)
+
+          bins = list(project_dir.rglob("*.bin"))
+          print("Built binaries:", [str(b) for b in bins])
+          EOF
+
+      - name: Upload firmware binaries
         uses: actions/upload-artifact@v4
         with:
-          name: esp32-tinyfake86-wifiap-bins
-          path: ESP32TinyFake86-main/ESP32/Tinyfake86ttgovga32/.pio/build/**/*.bin
+          name: esp32-tinyfake86-firmware
+          path: "**/build/**/*.bin"
+          if-no-files-found: error
