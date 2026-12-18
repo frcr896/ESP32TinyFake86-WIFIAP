@@ -38,7 +38,7 @@ jobs:
           import re
           from pathlib import Path
 
-          usb_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=1"]
+          s3_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=0"]
 
           for p in Path(".").rglob("platformio.ini"):
               cfg = configparser.ConfigParser(interpolation=None)
@@ -53,7 +53,8 @@ jobs:
                   cfg[section]["board_build.partitions"] = "huge_app.csv"
 
                   existing = cfg[section].get("build_flags", "")
-                  for flag in usb_flags:
+                  existing = re.sub(r"-DARDUINO_USB_CDC_ON_BOOT=\d+", "", existing)
+                  for flag in s3_flags:
                       if flag not in existing:
                           existing = (existing + "\n  " + flag).strip()
                   cfg[section]["build_flags"] = existing
@@ -80,22 +81,23 @@ jobs:
 
           serial_shim = (
               "#include <Arduino.h>\n"
+              "#include <HardwareSerial.h>\n"
               "#if defined(CONFIG_IDF_TARGET_ESP32S3)\n"
-              "  #if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT\n"
-              "    #define Serial USBSerial\n"
-              "  #elif defined(Serial0)\n"
-              "    #define Serial Serial0\n"
-              "  #else\n"
-              "    #define Serial Serial2\n"
+              "  #ifndef Serial\n"
+              "    static HardwareSerial &Serial = Serial0;\n"
               "  #endif\n"
               "#endif\n"
           )
 
           for p in Path(".").rglob("fake86.ino"):
               raw = p.read_text(encoding="utf-8", errors="ignore")
-              if "CONFIG_IDF_TARGET_ESP32S3" not in raw:
-                  p.write_text(serial_shim + "\n" + raw, encoding="utf-8")
-                  print(f"Patched {p}")
+              raw = re.sub(
+                  r"#include <Arduino\.h>\n#if defined\(CONFIG_IDF_TARGET_ESP32S3\)[\s\S]*?#endif\n\n?",
+                  "",
+                  raw,
+              )
+              p.write_text(serial_shim + "\n" + raw, encoding="utf-8")
+              print(f"Patched {p}")
           EOF
 
       - name: Setup Python
