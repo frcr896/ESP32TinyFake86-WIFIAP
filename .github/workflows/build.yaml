@@ -34,30 +34,34 @@ jobs:
       - name: Patch platformio.ini for ESP32-S3 and gbConfig.h
         run: |
           python3 - <<'EOF'
+          import configparser
           import re
           from pathlib import Path
 
+          usb_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=1"]
+
           for p in Path(".").rglob("platformio.ini"):
-              raw = p.read_text(encoding="utf-8", errors="ignore")
-              patched = re.sub(
-                  r"(?m)^[ \t]*platform\s*=.*$",
-                  "platform = espressif32@6.5.0",
-                  raw,
-              )
-              patched = re.sub(
-                  r"(?m)^[ \t]*board\s*=.*$",
-                  "board = esp32-s3-devkitc-1",
-                  patched,
-              )
-              if "platform =" not in patched:
-                  patched = "platform = espressif32@6.5.0\n" + patched
-              if "board =" not in patched:
-                  patched = patched.rstrip() + "\nboard = esp32-s3-devkitc-1\n"
-              if "board_build.partitions" not in patched:
-                  patched = patched.rstrip() + "\nboard_build.partitions = huge_app.csv\n"
-              patched = patched.rstrip() + "\nbuild_flags = -DARDUINO_USB_MODE=1 -DARDUINO_USB_CDC_ON_BOOT=1\n"
-              p.write_text(patched, encoding="utf-8")
-              print(f"Patched {p}\n{patched}")
+              cfg = configparser.ConfigParser(interpolation=None)
+              cfg.optionxform = str
+              cfg.read(p, encoding="utf-8")
+
+              for section in cfg.sections():
+                  if not section.startswith("env"):
+                      continue
+                  cfg[section]["platform"] = "espressif32@6.5.0"
+                  cfg[section]["board"] = "esp32-s3-devkitc-1"
+                  cfg[section]["board_build.partitions"] = "huge_app.csv"
+
+                  existing = cfg[section].get("build_flags", "")
+                  for flag in usb_flags:
+                      if flag not in existing:
+                          existing = (existing + "\n  " + flag).strip()
+                  cfg[section]["build_flags"] = existing
+
+              with p.open("w", encoding="utf-8") as f:
+                  cfg.write(f)
+
+              print(f"Patched {p}\n{p.read_text(encoding='utf-8')}")
 
           for p in Path(".").rglob("gbConfig.h"):
               raw = p.read_text(encoding="utf-8", errors="ignore")
