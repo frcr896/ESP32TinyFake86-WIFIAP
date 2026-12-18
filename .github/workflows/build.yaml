@@ -31,15 +31,18 @@ jobs:
               raise SystemExit("ERROR: platformio.ini not found after extraction")
           EOF
 
-      - name: Patch platformio.ini, gbConfig.h and fake86.ino
+      - name: Patch platformio.ini, gbConfig.h, fake86.ino and Serial usage
         run: |
           python3 - <<'EOF'
           import configparser
           import re
           from pathlib import Path
 
-          s3_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=0"]
+          # With CDC on boot the core itself declares a global `Serial` (HWCDC)
+          # on ESP32-S3, so no manual shim is needed and it works in every file.
+          s3_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=1"]
 
+          # ---------- platformio.ini ----------
           for p in Path(".").rglob("platformio.ini"):
               cfg = configparser.ConfigParser(interpolation=None)
               cfg.optionxform = str
@@ -54,9 +57,10 @@ jobs:
 
                   existing = cfg[section].get("build_flags", "")
                   existing = re.sub(r"-DARDUINO_USB_CDC_ON_BOOT=\d+", "", existing)
+                  existing = re.sub(r"-DARDUINO_USB_MODE=\d+", "", existing)
+                  existing = "\n".join(l for l in existing.splitlines() if l.strip())
                   for flag in s3_flags:
-                      if flag not in existing:
-                          existing = (existing + "\n  " + flag).strip()
+                      existing = (existing + "\n  " + flag).strip()
                   cfg[section]["build_flags"] = existing
 
               with p.open("w", encoding="utf-8") as f:
@@ -64,6 +68,7 @@ jobs:
 
               print(f"Patched {p}\n{p.read_text(encoding='utf-8')}")
 
+          # ---------- gbConfig.h (bug fix: second sub now works on `patched`) ----------
           for p in Path(".").rglob("gbConfig.h"):
               raw = p.read_text(encoding="utf-8", errors="ignore")
               patched = re.sub(
@@ -74,30 +79,42 @@ jobs:
               patched = re.sub(
                   r"(?m)^[ \t]*#define[ \t]+false[ \t]+0\s*$",
                   "#ifndef __cplusplus\n#define false 0\n#endif",
-                  raw,
+                  patched,
               )
               p.write_text(patched, encoding="utf-8")
               print(f"Patched {p}")
 
-          serial_shim = (
+          # ---------- fake86.ino ----------
+          header = (
+              "// --- CI patch begin ---\n"
               "#include <Arduino.h>\n"
               "#include <HardwareSerial.h>\n"
-              "#if defined(CONFIG_IDF_TARGET_ESP32S3)\n"
-              "  #ifndef Serial\n"
-              "    static HardwareSerial &Serial = Serial0;\n"
-              "  #endif\n"
+              "#if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT && __has_include(<HWCDC.h>)\n"
+              "  #include <HWCDC.h>\n"
               "#endif\n"
+              "// --- CI patch end ---\n"
           )
-
           for p in Path(".").rglob("fake86.ino"):
               raw = p.read_text(encoding="utf-8", errors="ignore")
+              # remove any previous CI patch / old shim so the step is idempotent
+              raw = re.sub(r"// --- CI patch begin ---[\s\S]*?// --- CI patch end ---\n", "", raw)
               raw = re.sub(
-                  r"#include <Arduino\.h>\n#if defined\(CONFIG_IDF_TARGET_ESP32S3\)[\s\S]*?#endif\n\n?",
+                  r"#include <Arduino\.h>\n#include <HardwareSerial\.h>\n#if defined\(CONFIG_IDF_TARGET_ESP32S3\)[\s\S]*?#endif\n\n?",
                   "",
                   raw,
               )
-              p.write_text(serial_shim + "\n" + raw, encoding="utf-8")
+              p.write_text(header + "\n" + raw, encoding="utf-8")
               print(f"Patched {p}")
+
+          # ---------- other sources that use Serial ----------
+          for ext in ("*.cpp", "*.c", "*.h", "*.hpp"):
+              for p in Path(".").rglob(ext):
+                  if ".pio" in p.parts:
+                      continue
+                  raw = p.read_text(encoding="utf-8", errors="ignore")
+                  if re.search(r"\bSerial\.", raw) and "<Arduino.h>" not in raw:
+                      p.write_text("#include <Arduino.h>\n" + raw, encoding="utf-8")
+                      print(f"Added Arduino.h to {p}")
           EOF
 
       - name: Setup Python
