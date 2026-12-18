@@ -38,9 +38,7 @@ jobs:
           import re
           from pathlib import Path
 
-          # With CDC on boot the core itself declares a global `Serial` (HWCDC)
-          # on ESP32-S3, so no manual shim is needed and it works in every file.
-          s3_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=1"]
+          s3_flags = ["-DARDUINO_USB_MODE=1", "-DARDUINO_USB_CDC_ON_BOOT=0"]
 
           # ---------- platformio.ini ----------
           for p in Path(".").rglob("platformio.ini"):
@@ -85,13 +83,17 @@ jobs:
               print(f"Patched {p}")
 
           # ---------- fake86.ino ----------
+          # Self-contained Serial: our own HardwareSerial on UART0. It does not
+          # depend on whether the core declares a global `Serial` for this board.
           header = (
               "// --- CI patch begin ---\n"
               "#include <Arduino.h>\n"
               "#include <HardwareSerial.h>\n"
-              "#if defined(ARDUINO_USB_CDC_ON_BOOT) && ARDUINO_USB_CDC_ON_BOOT && __has_include(<HWCDC.h>)\n"
-              "  #include <HWCDC.h>\n"
+              "#ifdef Serial\n"
+              "  #undef Serial\n"
               "#endif\n"
+              "static HardwareSerial CiSerial(0);\n"
+              "#define Serial CiSerial\n"
               "// --- CI patch end ---\n"
           )
           for p in Path(".").rglob("fake86.ino"):
@@ -116,6 +118,12 @@ jobs:
                       p.write_text("#include <Arduino.h>\n" + raw, encoding="utf-8")
                       print(f"Added Arduino.h to {p}")
           EOF
+
+      - name: Diagnostics (what disables or redefines Serial)
+        run: |
+          grep -rnE "NO_GLOBAL_SERIAL|NO_GLOBAL_INSTANCES|define[[:space:]]+Serial" --include=*.ini --include=*.h --include=*.ino --include=*.cpp . | grep -v "/.pio/" | head -50 || true
+          echo "---- fake86.ino head ----"
+          f=$(find . -name fake86.ino | head -1); head -20 "$f"
 
       - name: Setup Python
         uses: actions/setup-python@v5
